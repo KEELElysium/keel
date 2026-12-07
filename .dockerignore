@@ -1,0 +1,8 @@
+contracts/out
+contracts/cache
+data
+.git
+_studio
+keeper.local.js
+*.mainnet.txt
+.env*

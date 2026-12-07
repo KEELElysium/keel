@@ -1,0 +1,17 @@
+{
+  "name": "keel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Keel: depth-aware credit for Elysium. Site, depth clock and oracle keeper in one service.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "DEV=1 node server.mjs",
+    "build": "node tools/build.mjs",
+    "keeper": "node keeper/run.mjs",
+    "test": "node test/e2e.mjs"
+  }
+}

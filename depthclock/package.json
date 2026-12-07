@@ -1,0 +1,9 @@
+{
+  "name": "keel-depth-clock",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only Hyperliquid depth history for keelelysium.xyz/#liquidity",
+  "scripts": { "start": "node server.mjs" },
+  "engines": { "node": ">=18" }
+}

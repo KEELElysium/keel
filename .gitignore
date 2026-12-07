@@ -1,0 +1,14 @@
+keeper.local.js
+keeper.*.local.txt
+oracle.mainnet.js
+market.*.mainnet.txt
+.env*
+*.pem
+*.key
+contracts/out/
+contracts/cache/
+data/
+node_modules/
+_studio/out/
+_studio/
+brand/

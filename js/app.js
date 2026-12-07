@@ -619,8 +619,8 @@ document.addEventListener('click', e => {
     const t = exitTotals(); if (!t) return;
     downloadExitCard();
     const m = v => '$' + Math.round(v).toLocaleString('en-US');
-    const text = t.n ? `Checked what it would cost to exit my Hyperliquid positions right now: ${m(t.cost)} to close ${m(t.open)}${t.heavy ? `, and ${t.heavy} of ${t.n} ${t.heavy === 1 ? 'is' : 'are'} too big to close at once` : ''}.\n\nCollateral is worth what the book can absorb. Check yours 👇\nkeelelysium.xyz/#credit @KEELElysium`
-      : `Checked my Hyperliquid exits with @KEELElysium: no open positions to close. Collateral is worth what the book can absorb 👇\nkeelelysium.xyz/#credit`;
+    const text = t.n ? `Checked what it would cost to exit my Hyperliquid positions right now: ${m(t.cost)} to close ${m(t.open)}${t.heavy ? `, and ${t.heavy} of ${t.n} ${t.heavy === 1 ? 'is' : 'are'} too big to close at once` : ''}.\n\nCollateral is worth what the book can absorb. Check yours 👇\nkeelelysium.xyz/#credit @KEELOnElysium`
+      : `Checked my Hyperliquid exits with @KEELOnElysium: no open positions to close. Collateral is worth what the book can absorb 👇\nkeelelysium.xyz/#credit`;
     window.open('https://x.com/intent/post?text=' + encodeURIComponent(text), '_blank', 'noopener');
   }
 });

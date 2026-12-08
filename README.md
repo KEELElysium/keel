@@ -8,7 +8,7 @@ Borrow USDC against HYPE. Loan-to-value, liquidation threshold, borrow caps and 
 depth report is stored on-chain so any Elysium contract can price collateral the same way.
 
 Keel is a fork of [Isobath](https://github.com/isobath09-stack/isobath) (MIT). The contracts, keeper, risk engine and
-data adapters are the upstream code; the site is new. See [`docs/upstream/NOTE.md`](docs/upstream/NOTE.md).
+data adapters are the upstream code; the site is new, and so are the four safeguards below. See [`docs/upstream/NOTE.md`](docs/upstream/NOTE.md).
 
 ## How a limit is computed (`js/risk.js`, `contracts/src/KeelRiskEngine.sol`)
 
@@ -32,18 +32,30 @@ collateralCap = C · refillsPerHour · unwindHours
 
 Defaults: bonus 5%, horizon 30 min, z = 2.33, κ = 25%, 4 refills/h, 4 unwind hours, ρ = 0.5, max LTV 80%.
 
+## What Keel adds to the upstream contracts
+
+| Safeguard | What it does |
+|---|---|
+| **48-hour timelock** (`KeelTimelock`) | Governs the engine, the oracle and each market. Every parameter, cap, keeper and owner change is queued on-chain and can run only after the delay. |
+| **Tighten-only guardian** | A fast key that can pause new supply, deposits and borrows, remove a keeper or cancel a queued change. It cannot move funds or loosen anything. Repay, withdraw and liquidate are never paused. |
+| **Keeper quorum** (`postQuorum`) | The oracle can require several distinct keepers to sign the same depth report, so one key cannot move the price. |
+| **Lender reserve** | A share of interest (10% at launch, at most 25%) is held as pool shares nobody can withdraw. Written-off debt burns the reserve before it touches lenders. |
+
+Tests for these are in `contracts/test/KeelK1.t.sol` (25 tests).
+
 ## What is in the repository
 
 ```
-contracts/src     IDepthSource, KeeperDepthSource (EIP-712), PrecompileDepthSource, KeelRiskEngine, KeelMarket
-contracts/test    64 Foundry tests, invariant suite included
+contracts/src     IDepthSource, KeeperDepthSource (EIP-712, keeper quorum), PrecompileDepthSource, KeelRiskEngine,
+                  KeelMarket (pause, lender reserve), KeelTimelock
+contracts/test    89 Foundry tests, invariant suite included
 keeper/           server keeper: signs and posts HYPE depth reports (run.mjs), kHYPE adapter (run-khype.mjs)
 depthclock/       read-only depth history for the 40 most traded perps (Liquidity page)
 js/               the app as ES modules: data adapters, depth maths, risk engine mirror, on-chain desk, views
 js/cine.js        the home chart: the live HYPE book drawn as a nautical chart (WebGL2)
 css/app.css       the stylesheet
 server.mjs        one service: site + depth clock + keeper
-mainnet/          deploy-oracle.sh, deploy-market.sh
+mainnet/          deploy-oracle.sh, deploy-market.sh, deploy-timelock.sh
 rehearsal/        full deployment on a local fork of Elysium with test funds
 test/e2e.mjs      build, server and live-book checks
 ```
@@ -57,7 +69,7 @@ npm run dev      # http://localhost:8374, ES modules, no build step
 npm run build    # writes the single-file index.html
 npm start        # serves the built page
 npm test         # 25 checks
-cd contracts && forge test   # 64 tests
+cd contracts && forge test   # 89 tests
 ```
 
 Every figure on the site is read live in the browser from Hyperliquid's public API and Elysium's RPC.
@@ -72,6 +84,8 @@ Every figure on the site is read live in the browser from Hyperliquid's public A
 4. `bash mainnet/deploy-market.sh` deploys `KeelRiskEngine` and the HYPE `KeelMarket`, opens it with the launch caps
    (`SUPPLY_CAP_USDC`, `COLLATERAL_CAP_USD`) and verifies both sources. It prints `ORACLE`, `ENGINE` and `MARKET`.
 5. Set those on the host and redeploy. The lending desk opens as soon as `MARKET` is set.
+6. `GUARDIAN=0x… bash mainnet/deploy-timelock.sh` turns on the lender reserve, deploys the 48-hour timelock and hands the
+   engine, the oracle and the market to it. From then on every change waits 48 hours on-chain.
 
 Host environment:
 

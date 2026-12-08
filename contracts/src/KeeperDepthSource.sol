@@ -16,13 +16,15 @@ contract KeeperDepthSource is IDepthSource {
     address public governance;
     uint64 public maxAge;                    // seconds a report stays usable
     uint32 public maxPriceJumpBps;           // circuit breaker between consecutive reports
+    uint8 public quorum = 1;                 // Keel: distinct keeper signatures a report needs
     mapping(address => bool) public isKeeper;
     mapping(bytes32 => DepthReport) internal reports;
 
     event ReportPosted(bytes32 indexed market, address indexed keeper, uint64 timestamp, uint128 priceE8);
     event KeeperSet(address keeper, bool allowed);
+    event QuorumSet(uint8 quorum);
 
-    error NotGovernance(); error UnknownKeeper(); error Stale(); error NotNewer(); error BadSignature(); error PriceJump(); error NoReport();
+    error NotGovernance(); error UnknownKeeper(); error Stale(); error NotNewer(); error BadSignature(); error PriceJump(); error NoReport(); error QuorumNotMet(); error BadQuorum();
 
     constructor(address governance_, uint64 maxAge_, uint32 maxPriceJumpBps_) {
         governance = governance_; maxAge = maxAge_; maxPriceJumpBps = maxPriceJumpBps_;
@@ -35,6 +37,8 @@ contract KeeperDepthSource is IDepthSource {
     function setKeeper(address k, bool ok) external onlyGov { isKeeper[k] = ok; emit KeeperSet(k, ok); }
     function setParams(uint64 maxAge_, uint32 maxJump_) external onlyGov { maxAge = maxAge_; maxPriceJumpBps = maxJump_; }
     function setGovernance(address g) external onlyGov { governance = g; }
+    /// Keel: require `q` distinct keepers to sign the same report. With q > 1 no single keeper key can move the price or the depth.
+    function setQuorum(uint8 q) external onlyGov { if (q == 0) revert BadQuorum(); quorum = q; emit QuorumSet(q); }
 
     function digest(bytes32 market, DepthReport calldata r) public view returns (bytes32) {
         bytes32 structHash = keccak256(abi.encode(REPORT_TYPEHASH, market, r.timestamp, r.hcTime, r.priceE8, r.sigma1mBpsE2,
@@ -43,9 +47,32 @@ contract KeeperDepthSource is IDepthSource {
     }
 
     function post(bytes32 market, DepthReport calldata r, uint8 v, bytes32 rs, bytes32 ss) external {
+        if (quorum != 1) revert QuorumNotMet();
         address signer = ecrecover(digest(market, r), v, rs, ss);
         if (signer == address(0)) revert BadSignature();
         if (!isKeeper[signer]) revert UnknownKeeper();
+        _store(market, r, signer);
+    }
+
+    /// Keel: post a report signed by at least `quorum` distinct keepers. `sigs` is the 65-byte signatures (r, s, v)
+    /// concatenated, ordered by ascending signer address, which is what makes a repeated signer impossible.
+    function postQuorum(bytes32 market, DepthReport calldata r, bytes calldata sigs) external {
+        uint256 k = sigs.length / 65;
+        if (sigs.length % 65 != 0 || k < quorum) revert QuorumNotMet();
+        bytes32 d = digest(market, r);
+        address last;
+        for (uint256 i; i < k; i++) {
+            bytes32 rs; bytes32 ss; uint8 v; uint256 o = i * 65;
+            assembly { rs := calldataload(add(sigs.offset, o)) ss := calldataload(add(sigs.offset, add(o, 32))) v := byte(0, calldataload(add(sigs.offset, add(o, 64)))) }
+            address signer = ecrecover(d, v, rs, ss);
+            if (signer == address(0) || signer <= last) revert BadSignature();
+            if (!isKeeper[signer]) revert UnknownKeeper();
+            last = signer;
+        }
+        _store(market, r, last);
+    }
+
+    function _store(bytes32 market, DepthReport calldata r, address signer) internal {
         if (r.timestamp + maxAge < block.timestamp || r.timestamp > block.timestamp + 5) revert Stale();
         DepthReport storage prev = reports[market];
         if (r.timestamp <= prev.timestamp) revert NotNewer();

@@ -38,6 +38,10 @@ interface IERC20 {
 /// V13 (bug-bounty report of 3 Dec 2026, Freeday): repayFor() lets anyone repay a borrower's debt from their own USDC,
 /// so a helper can rescue a position whose owner is offline. Runs on risk engine v5 (continuous full-size impact,
 /// floored threshold with no depth).
+/// KEEL K1: (a) pauseNew() stops new supply, deposits and borrows at once; repay, withdraw, withdrawCollateral and
+/// liquidate are never paused. (b) Lender reserve: a share of the interest (reserveBps) is minted as pool shares held by
+/// the market itself. Nobody can withdraw them. When debt is written off, reserve shares are burned first, so the
+/// reserve takes the loss before any lender does.
 contract KeelMarket {
     IERC20 public immutable collateral;
     IERC20 public immutable usdc;
@@ -67,6 +71,9 @@ contract KeelMarket {
     mapping(address => bool) public allowed;
     uint256 public supplyCap;                           // max total USDC assets in the market (6 decimals)
     uint256 public collateralCapUsd;                    // max total collateral value (USDC 6 decimals), on top of the depth cap
+    bool public paused;                                 // K1: true blocks supply/deposit/borrow only
+    uint16 public reserveBps;                           // K1: share of interest that goes to the lender reserve
+    uint256 public constant MAX_RESERVE_BPS = 2500;
 
     event Supplied(address indexed who, uint256 assets, uint256 shares);
     event Withdrawn(address indexed who, uint256 assets, uint256 shares);
@@ -76,9 +83,11 @@ contract KeelMarket {
     event Repaid(address indexed who, uint256 amount);
     event Liquidated(address indexed who, address indexed by, uint256 repaid, uint256 seized);
     event BadDebt(address indexed who, uint256 amount);
+    event PausedSet(bool paused); event ReserveBpsSet(uint16 bps);
+    event ReserveGrown(uint256 assets, uint256 shares); event ReserveUsed(uint256 badDebt, uint256 sharesBurned);
 
     event AllowedSet(address indexed who, bool ok); event GuardSet(bool open, uint256 supplyCap, uint256 collateralCapUsd); event OwnerSet(address indexed owner);
-    error NotOwner(); error NotAllowed();
+    error NotOwner(); error NotAllowed(); error Paused(); error ReserveTooHigh();
     error Reentrant(); error RepayFull(); error Zero(); error CapExceeded(); error AboveLtv(); error Healthy(); error Liquidity(); error TransferFailed(); error NoDepth(); error NoPrice();
 
     constructor(IERC20 collateral_, IERC20 usdc_, KeelRiskEngine engine_, bytes32 marketId_, address owner_, uint256 supplyCap_, uint256 collateralCapUsd_) {
@@ -88,7 +97,12 @@ contract KeelMarket {
         emit OwnerSet(owner_); emit AllowedSet(owner_, true); emit GuardSet(false, supplyCap_, collateralCapUsd_);
     }
     modifier onlyOwner() { if (msg.sender != owner) revert NotOwner(); _; }
-    modifier onlyAllowed() { if (!open && !allowed[msg.sender]) revert NotAllowed(); _; }
+    modifier onlyAllowed() { if (paused) revert Paused(); if (!open && !allowed[msg.sender]) revert NotAllowed(); _; }
+    function pauseNew() external onlyOwner { paused = true; emit PausedSet(true); }
+    function unpause() external onlyOwner { paused = false; emit PausedSet(false); }
+    function setReserveBps(uint16 bps) external onlyOwner { if (bps > MAX_RESERVE_BPS) revert ReserveTooHigh(); _accrue(); reserveBps = bps; emit ReserveBpsSet(bps); }
+    /// USDC value of the lender reserve (the market's own pool shares) at the last accrual.
+    function reserveAssets() public view returns (uint256) { return shares[address(this)] * (totalAssets() + VIRTUAL_ASSETS) / (totalShares + VIRTUAL_SHARES); }
     function setAllowed(address who, bool ok) external onlyOwner { allowed[who] = ok; emit AllowedSet(who, ok); }
     function setGuard(bool open_, uint256 supplyCap_, uint256 collateralCapUsd_) external onlyOwner { open = open_; supplyCap = supplyCap_; collateralCapUsd = collateralCapUsd_; emit GuardSet(open_, supplyCap_, collateralCapUsd_); }
     function setOwner(address o) external onlyOwner { if (o == address(0)) revert Zero(); owner = o; emit OwnerSet(o); }
@@ -115,7 +129,17 @@ contract KeelMarket {
     function _accrue() internal {
         uint256 dt = block.timestamp - lastAccrual; if (dt == 0) return;
         uint256 growth = borrowRatePerYearE18() * dt / 365 days;
-        debtIndex += debtIndex * growth / 1e18; lastAccrual = block.timestamp;
+        uint256 add = debtIndex * growth / 1e18;
+        debtIndex += add; lastAccrual = block.timestamp;
+        // K1: mint the reserve's share of this interest as pool shares, priced so lenders keep exactly the rest
+        if (reserveBps != 0 && add != 0) {
+            uint256 fee = totalScaledDebt * add / 1e18 * reserveBps / 10_000;
+            uint256 ta = totalAssets();
+            if (fee != 0 && ta > fee) {
+                uint256 sh = fee * (totalShares + VIRTUAL_SHARES) / (ta + VIRTUAL_ASSETS - fee);
+                if (sh != 0) { shares[address(this)] += sh; totalShares += sh; emit ReserveGrown(fee, sh); }
+            }
+        }
     }
     function _pendingIndex() internal view returns (uint256) {
         return debtIndex + debtIndex * (borrowRatePerYearE18() * (block.timestamp - lastAccrual) / 365 days) / 1e18;
@@ -271,7 +295,15 @@ contract KeelMarket {
         emit Liquidated(who, msg.sender, repayAmt, seize);
         // R-03: debt left with no collateral behind it is written off (lenders absorb it) instead of inflating totalAssets
         if (coll == seize && scaledDebtOf[who] > 0) {
-            uint256 bad = debtOf(who); totalScaledDebt -= scaledDebtOf[who]; scaledDebtOf[who] = 0; emit BadDebt(who, bad);
+            uint256 bad = debtOf(who);
+            // K1: burn reserve shares worth the loss (at the share price before it), so the reserve absorbs it first
+            uint256 rsv = shares[address(this)];
+            if (rsv != 0) {
+                uint256 burn = (totalShares + VIRTUAL_SHARES) * bad / (totalAssets() + VIRTUAL_ASSETS);
+                if (burn > rsv) burn = rsv;
+                shares[address(this)] = rsv - burn; totalShares -= burn; emit ReserveUsed(bad, burn);
+            }
+            totalScaledDebt -= scaledDebtOf[who]; scaledDebtOf[who] = 0; emit BadDebt(who, bad);
         }
         if (repayAmt > 0) _in(usdc, repayAmt);               // V12: no zero-value token calls on dust write-offs
         if (seize > 0) _out(collateral, msg.sender, seize);

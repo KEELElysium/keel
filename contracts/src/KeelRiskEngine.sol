@@ -35,6 +35,7 @@ import {IDepthSource, DepthReport} from "./IDepthSource.sol";
 ///     threshold is continuous in reported depth (Revly Rotty; also the withdrawal freezes reported by thisALL and others).
 ///   • With no reported depth (chunk 0) the liquidation threshold keeps the 50% floor instead of reading 0; LTV stays 0
 ///     and the market still refuses solvent liquidations with NoDepth (RoadtoRich).
+/// KEEL: governance is transferable so it can be handed to KeelTimelock; every later change then waits out the delay.
 contract KeelRiskEngine {
     struct Params {
         uint16 bonusBps; uint16 horizonMin; uint16 zE2; uint16 kappaBps;
@@ -45,17 +46,19 @@ contract KeelRiskEngine {
     uint16[6] internal BANDS = [uint16(10), 25, 50, 100, 200, 500];
     uint256 public constant LT_FLOOR_BPS = 5000;
     uint256 public constant MAX_BONUS_BPS = 1000;
-    address public immutable governance;
+    address public governance;   // Keel: handed to KeelTimelock after setup (upstream: immutable)
     IDepthSource public source;
     mapping(bytes32 => Params) public params;
 
     event ParamsSet(bytes32 indexed market, Params p);
     event SourceSet(address indexed source);
+    event GovernanceSet(address indexed governance);
     error NotGovernance(); error UnknownMarket();
 
     constructor(address governance_, IDepthSource source_) { governance = governance_; source = source_; }
     modifier onlyGov() { if (msg.sender != governance) revert NotGovernance(); _; }
     function setParams(bytes32 market, Params calldata p) external onlyGov { require(p.maxLtvBps <= 9500 && p.kappaBps <= 10_000 && p.refillsPerHour > 0 && p.bonusBps <= MAX_BONUS_BPS && p.permanentBps <= 10_000); params[market] = p; emit ParamsSet(market, p); }
+    function setGovernance(address g) external onlyGov { require(g != address(0)); governance = g; emit GovernanceSet(g); }
     /// Switch KeeperDepthSource -> PrecompileDepthSource without touching markets.
     function setSource(IDepthSource s) external onlyGov { source = s; emit SourceSet(address(s)); }
 

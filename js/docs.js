@@ -75,7 +75,7 @@ export function historyBlock() {
 const sec = (id, title, html) => `<section id="d-${id}" class="doc-sec"><h2>${title}</h2>${html}</section>`;
 export function docsView() {
   const r = RISK;
-  const toc = [['what', 'What Keel is'], ['start', 'Get started'], ['faq', 'Help and FAQ'], ['ltv', 'How the LTV is computed'], ['liq', 'Liquidations'], ['oracle', 'The depth oracle'], ['arch', 'Architecture'], ['risks', 'Risks'], ['contracts', 'Contracts'], ['token', '$KEEL token'], ['bounty', 'Bug bounty'], ['roadmap', 'Roadmap'], ['terms', 'Terms']];
+  const toc = [['what', 'What Keel is'], ['start', 'Get started'], ['faq', 'Help and FAQ'], ['ltv', 'How the LTV is computed'], ['liq', 'Liquidations'], ['oracle', 'The depth oracle'], ['arch', 'Architecture'], ['guards', 'Safeguards'], ['risks', 'Risks'], ['contracts', 'Contracts'], ['token', '$KEEL token'], ['bounty', 'Bug bounty'], ['roadmap', 'Roadmap'], ['terms', 'Terms']];
   return `<div class="wrap docs"><div class="doc-grid">
     <nav class="doc-toc" aria-label="Contents">${toc.map(([k, t]) => `<a href="#docs-${k}">${t}</a>`).join('')}</nav>
     <article>
@@ -118,9 +118,14 @@ collateralCap = C · refills per hour · unwind hours</pre>
         <div><b>3 · Risk engine</b><span class="n">KeelRiskEngine</span>: LTV, LT, caps and chunk size from the report and governance parameters.</div>
         <div><b>4 · Markets</b><span class="n">KeelMarket</span>: isolated collateral/USDC, caps at deposit and borrow, one-chunk liquidations.</div></div>
         <p class="note">The website is static and reads everything live in your browser: Hyperliquid's public API and Elysium's public RPC. It has no backend and collects no data.</p>`)}
+      ${sec('guards', 'Safeguards', `<p>Four protections Keel adds on top of the upstream contracts. Each one is in <code>contracts/src</code> and covered by tests in <code>contracts/test/KeelK1.t.sol</code>.</p><div class="scroll"><table><tbody>
+        <tr><td><b>48-hour timelock</b></td><td class="sub">The risk engine, the oracle and each market are governed by <span class="n">KeelTimelock</span>. A change to a parameter, a cap, a keeper or an owner is queued on-chain and can run only 48 hours later, so anyone can see it coming and leave first.</td></tr>
+        <tr><td><b>Guardian that can only tighten</b></td><td class="sub">A separate fast key can stop new supply, deposits and borrows, remove a keeper or cancel a queued change. It cannot move funds, raise a cap, add a keeper or reopen a market. Repay, withdraw and liquidate are never paused.</td></tr>
+        <tr><td><b>Keeper quorum</b></td><td class="sub">The oracle can require several distinct keepers to sign the same depth report (<span class="n">postQuorum</span>). With a quorum of two or more, one compromised keeper key cannot move the price or the depth.</td></tr>
+        <tr><td><b>Lender reserve</b></td><td class="sub">A share of the interest borrowers pay (10% at launch, 25% at most) is held by the market as a reserve nobody can withdraw. When a debt is written off, the reserve takes the loss before any lender does.</td></tr></tbody></table></div>`)}
       ${sec('risks', 'Risks', `<div class="risk-box"><ul>
         <li><b>Review scope.</b> The contracts are covered by tests, an invariant suite, static analysis and a line-by-line review published in the repository. An outside audit firm has not reviewed them, so caps start low and bug reports are rewarded.</li>
-        <li><b>Keeper trust and liveness.</b> Today one keeper, running on a server, signs reports. If it is offline, the oracle goes stale after 15 minutes and dependent contracts stop. If its key were compromised it could post wrong (but rate-limited) prices.</li>
+        <li><b>Keeper trust and liveness.</b> At launch one keeper, running on a server, signs reports; the oracle supports a quorum of several keepers (see Safeguards). If it is offline, the oracle goes stale after 15 minutes and dependent contracts stop. If its key were compromised it could post wrong (but rate-limited) prices.</li>
         <li><b>Depth can vanish.</b> Order books can thin out faster than reports update. The buffer and the 7-day tail measure reduce, but do not remove, this risk.</li>
         <li><b>Model risk.</b> Refill rate, κ and ρ are assumptions calibrated from observed data, not guarantees.</li>
         <li><b>No atomicity with HyperCore.</b> Elysium and HyperCore are separate systems; nothing here executes on both in one transaction.</li>
@@ -136,8 +141,9 @@ collateralCap = C · refills per hour · unwind hours</pre>
         <p class="note">In scope: the market, the risk engine and the oracle. Known issues from the security review, admin-key attacks and the website are out of scope. Full rules: <a href="${LINKS.github}/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a>.</p>`)}
       ${sec('roadmap', 'Roadmap', `<ol class="roadmap">
         <li class="done"><b>Live risk analytics</b> — depth, LTV, caps and stress lab from the Hyperliquid book, on every market page.</li>
-        <li class="done"><b>Contracts written and tested</b> — oracle, risk engine and market; 64 Foundry tests and an invariant suite.</li>
+        <li class="done"><b>Contracts written and tested</b> — oracle, risk engine and market; 89 Foundry tests and an invariant suite.</li>
         <li class="done"><b>Open source</b> — contracts, keeper and this site on GitHub.</li>
+        <li class="done"><b>Safeguards</b> — 48-hour timelock, tighten-only guardian, keeper quorum and a lender reserve that takes losses first.</li>
         <li class="now"><b>Mainnet on Elysium</b> — depth oracle, risk engine and the HYPE market, source-verified, with the keeper running around the clock.</li>
         <li><b>Raise caps step by step</b> — higher limits as the market runs clean.</li>
         <li><b>More collateral</b> — BTC, ETH and SOL markets as their bridged tokens land on Elysium.</li>

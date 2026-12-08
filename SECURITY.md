@@ -16,7 +16,7 @@ issues already listed in the upstream review, attacks that need the governance k
 
 ## What has been reviewed
 
-- 64 Foundry tests, including an invariant suite (`contracts/test`). Run them with `cd contracts && forge test`.
+- 89 Foundry tests, including an invariant suite (`contracts/test`). Run them with `cd contracts && forge test`.
 - The contract code is the Isobath code with contracts renamed. Its line-by-line review, the bug-bounty findings and
   every fix are in [`docs/upstream/SECURITY-REVIEW.md`](docs/upstream/SECURITY-REVIEW.md), with the Slither report next
   to it. See [`docs/upstream/NOTE.md`](docs/upstream/NOTE.md).
